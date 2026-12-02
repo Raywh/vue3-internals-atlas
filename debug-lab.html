@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>调试实验室 · 在 .ts 源码上断点</title>
+<style>
+  :root{
+    --bg:#0b0e14; --bg2:#111621; --line:#243044; --fg:#e6edf7; --dim:#8b9ab1; --dim2:#5d6b82;
+    --vue:#42b883; --warn:#ffb86c; --bad:#ff6b81; --blue:#6aa9ff;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.75}
+  a{color:var(--vue)}
+  header{padding:22px 28px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#10151f,#0b0e14)}
+  header h1{margin:0;font-size:22px}
+  header p{margin:6px 0 0;color:var(--dim);font-size:13.5px}
+  main{max-width:900px;margin:0 auto;padding:26px 24px 80px}
+
+  .note{padding:12px 16px;border-radius:8px;background:#101826;border:1px solid #1e2d42;margin:16px 0;font-size:13.5px;color:#c3cfdf}
+  .note b{color:var(--blue)}
+  .warn{background:#14100c;border-color:#33261a}
+  .warn b{color:var(--warn)}
+
+  h2{font-size:18px;margin:34px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h2 .tag{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--dim2);margin-left:8px;vertical-align:middle}
+  p{margin:10px 0;color:#cfdae9}
+
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+  th{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);color:var(--dim2);font-size:11px;letter-spacing:.08em;font-weight:600}
+  td{padding:8px 10px;border-bottom:1px solid #1a2230;color:#c3cfdf;vertical-align:top}
+  td code, .bp{font-family:var(--mono);font-size:12px;color:var(--vue)}
+  .bp{cursor:pointer;border-bottom:1px dashed #2c4a3a}
+  .bp:hover{color:#8bd450}
+
+  .lab{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:14px 0;background:#0d1420}
+  .lab-h{padding:10px 14px;background:#111a27;border-bottom:1px solid var(--line);font-size:13px;color:#aab8cc;display:flex;gap:10px;align-items:center}
+  .lab-h .st{margin-left:auto;font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:4px;padding:1px 7px;color:var(--dim2)}
+  .lab-b{padding:14px}
+  .lab-b .live{padding:10px 0 4px;font-size:14px}
+  .lab-b button{font:inherit;font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid var(--line);background:#1a2432;color:var(--fg);cursor:pointer}
+  .lab-b button:hover{border-color:var(--vue)}
+  .steps{margin:10px 0 0;padding-left:20px}
+  .steps li{margin:6px 0;font-size:13.5px;color:#c3cfdf}
+  .steps code{font-family:var(--mono);font-size:12px;background:#151d2b;border:1px solid #1e2837;border-radius:4px;padding:1px 5px}
+
+  kbd{font-family:var(--mono);font-size:11.5px;background:#151d2b;border:1px solid #2a3648;border-bottom-width:2px;border-radius:4px;padding:1px 6px}
+  footer{color:var(--dim2);font-size:12px;padding:20px 0 0;border-top:1px solid var(--line);margin-top:30px}
+</style>
+</head>
+<body>
+<header>
+  <h1>调试实验室 · 断点落在 <code>.ts</code> 上</h1>
+  <p>这个页面加载的是<b>从源码现打的 dev 构建</b>（未压缩 + 带 <code>sourcesContent</code> 的 sourcemap），
+     所以 DevTools 的 Sources 面板里能直接看到 <code>packages/reactivity/src/effect.ts</code> 原文。</p>
+</header>
+
+<main>
+  <div class="note">
+    <b>先做一次，确认环境对了：</b>
+    <ol class="steps" style="margin-top:8px">
+      <li>按 <kbd>F12</kbd> 打开 DevTools → <b>Sources</b> 面板</li>
+      <li>按 <kbd>Ctrl</kbd>+<kbd>P</kbd>，输入 <code>effect.ts</code>，应该能看到 <code>reactivity/src/effect.ts</code></li>
+      <li>点进去，<b>第 162 行</b> 应该是 <code>run(): T {</code>——看到它，说明 sourcemap 生效了</li>
+    </ol>
+    如果 Ctrl+P 里只有 <code>vue.debug.js</code> 没有 <code>.ts</code>：确认 <code>vendor/vue.debug.js.map</code> 在同一个目录、并且是通过本地服务器打开本页（见页脚）。
+  </div>
+
+  <h2>实验 A：依赖是「读」出来的 <span class="tag">30 秒</span></h2>
+  <p><code>watchEffect</code> 为什么能知道依赖了谁？不是编译期分析，是<b>运行期登记</b>。断在收集依赖的那一行，看 <code>activeSub</code> 是谁。</p>
+  <table>
+    <tr><th style="width:42%">断点</th><th>你会看到</th></tr>
+    <tr><td><span class="bp" data-file="packages/reactivity/src/effect.ts" data-line="162">effect.ts:162</span> <code>run()</code></td><td>每次 effect 执行都从这里进；栈上方是 <code>watchEffect</code></td></tr>
+    <tr><td><span class="bp" data-file="packages/reactivity/src/dep.ts" data-line="262">dep.ts:262</span> <code>track()</code></td><td>局部变量里有 <code>target</code> / <code>key</code>，<code>activeSub</code> 就是刚进 <code>run</code> 的 effect</td></tr>
+    <tr><td><span class="bp" data-file="packages/reactivity/src/dep.ts" data-line="294">dep.ts:294</span> <code>trigger()</code></td><td>改值时命中这里；<code>depsMap</code> 里能看到只有被读过的 key</td></tr>
+  </table>
+  <div class="lab">
+    <div class="lab-h">实验 A 的代码<span class="st" id="stA">待运行</span></div>
+    <div class="lab-b">
+      <pre style="margin:0;font-family:var(--mono);font-size:12.5px;color:#c9d6e8;overflow:auto"><code id="codeA"></code></pre>
+      <div class="live">运行结果：<b id="outA">—</b></div>
+      <button id="runA">运行（先下断点再点）</button>
+    </div>
+  </div>
+
+  <h2>实验 B：一次更新走了多长的路 <span class="tag">2 分钟</span></h2>
+  <p>改一个 ref，DOM 变了——中间经过 <code>queueJob</code> → <code>flushJobs</code> → <code>componentUpdateFn</code> → <code>patch</code>。
+     在 <code>patch</code> 上断一次，看调用栈能不能把这条路串起来。</p>
+  <table>
+    <tr><th style="width:42%">断点</th><th>你会看到</th></tr>
+    <tr><td><span class="bp" data-file="packages/runtime-core/src/scheduler.ts" data-line="110">scheduler.ts:110</span> <code>queueJob</code></td><td>点按钮时进一次；连点三次，<code>QUEUED</code> 位让同一个 job 只入队一次</td></tr>
+    <tr><td><span class="bp" data-file="packages/runtime-core/src/renderer.ts" data-line="1356">renderer.ts:1356</span> <code>componentUpdateFn</code></td><td>组件自己的更新函数；栈里能往上找到 <code>flushJobs</code></td></tr>
+    <tr><td><span class="bp" data-file="packages/runtime-core/src/renderer.ts" data-line="385">renderer.ts:385</span> <code>patch</code></td><td>真正的 diff 入口；<code>n1/n2</code> 就是新旧 vnode</td></tr>
+  </table>
+  <div class="lab">
+    <div class="lab-h">实验 B 的代码<span class="st" id="stB">待运行</span></div>
+    <div class="lab-b">
+      <pre style="margin:0;font-family:var(--mono);font-size:12.5px;color:#c9d6e8;overflow:auto"><code id="codeB"></code></pre>
+      <div class="live">渲染出来的 DOM：<b id="outB">—</b></div>
+      <button id="runB">运行（每次点都会 +1，观察 patch 被进几次）</button>
+    </div>
+  </div>
+
+  <h2>实验 C：批处理发生在哪一行 <span class="tag">1 分钟</span></h2>
+  <p>同一轮里改三次，<code>onUpdated</code> 只调一次。断在 <code>queueJob</code> 看三次调用，断在 <code>flushJobs</code> 看队列长度。</p>
+  <table>
+    <tr><th style="width:42%">断点</th><th>你会看到</th></tr>
+    <tr><td><span class="bp" data-file="packages/runtime-core/src/scheduler.ts" data-line="110">scheduler.ts:110</span> <code>queueJob</code></td><td>三次进入，但第二次、第三次的 job 已经带 <code>QUEUED</code>，直接跳过</td></tr>
+    <tr><td><span class="bp" data-file="packages/runtime-core/src/scheduler.ts" data-line="89">scheduler.ts:89</span> <code>findInsertionIndex</code></td><td>入队位置是二分出来的：父组件 uid 更小，排在前面</td></tr>
+  </table>
+  <div class="lab">
+    <div class="lab-h">实验 C 的代码<span class="st" id="stC">待运行</span></div>
+    <div class="lab-b">
+      <pre style="margin:0;font-family:var(--mono);font-size:12.5px;color:#c9d6e8;overflow:auto"><code id="codeC"></code></pre>
+      <div class="live">onUpdated 次数：<b id="outC">—</b>（先运行，再连点按钮）</div>
+      <button id="runC">运行</button>
+    </div>
+  </div>
+
+  <div class="note warn">
+    <b>如果断点停在了 <code>vue.debug.js</code> 而不是 <code>.ts</code></b>：说明 sourcemap 没被加载。
+    用本地服务器打开本页（<code>node tutorial/serve.mjs</code>），不要用 <code>file://</code>；同时在 DevTools 的
+    Settings → Preferences 里确认 <b>Enable JavaScript source maps</b> 是勾上的。
+  </div>
+
+  <h2>为什么 npm 上的 vue 不能这么调</h2>
+  <p>
+    官方 dist（<code>vue.global.js</code> / <code>vue.global.prod.js</code>）<b>不发布 sourcemap</b>：
+    在 DevTools 里你只能看到打包后的几千行 JS，断点落在混淆后的变量上。
+    本页的 <code>vendor/vue.debug.js</code> 是用 <code>tutorial/build-debug.mjs</code> 从 <code>vue-core</code>
+    源码现场打的：<code>--sourcemap --sources-content</code>，所以 <code>.ts</code> 原文被内联进 map，不依赖你本地有仓库。
+  </p>
+
+  <footer>
+    需要本地服务器？在仓库根执行 <code>node tutorial/serve.mjs</code>，然后打开
+    <code>http://127.0.0.1:8099/debug-lab.html</code>。
+  </footer>
+</main>
+
+<script src="tutorial/vendor/vue.debug.js"></script>
+<script>
+const { createApp, ref, watchEffect, onUpdated, nextTick } = Vue;
+
+const CODE = {
+  A: `const s = reactive({ n: 0 });
+
+watchEffect(() => {          // ← 断在 effect.ts:162，看 activeSub
+  out.textContent = 'n = ' + s.n;
+});
+
+s.n = 1;                     // ← 断在 dep.ts:294 trigger`,
+  B: `createApp({
+  setup() {
+    const n = ref(0);
+    return { n };
+  }
+}).mount(el);                // 点一次 → queueJob → flushJobs → patch`,
+  C: `onUpdated(() => renders++);
+
+const run = () => { n.value++; n.value++; n.value++; };
+// 断在 queueJob: 三次进入，第二次起被 QUEUED 位挡掉`,
+};
+document.getElementById('codeA').textContent = CODE.A;
+document.getElementById('codeB').textContent = CODE.B;
+document.getElementById('codeC').textContent = CODE.C;
+
+const baseline = performance.now();
+
+// 断点表：点击复制「文件名:行」方便在 Ctrl+P 里定位
+document.querySelectorAll('.bp').forEach((el) => {
+  el.title = '点击复制：' + el.textContent;
+  el.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el.textContent); el.textContent = '已复制 ✓'; }
+    catch { el.textContent = el.textContent; }
+    setTimeout(() => { el.textContent = el.dataset.file.split('/').pop() + ':' + el.dataset.line; }, 900);
+  });
+});
+
+// ── A：依赖收集 ──
+document.getElementById('runA').addEventListener('click', () => {
+  const out = document.getElementById('outA');
+  const s = Vue.reactive({ n: 0 });
+  Vue.watchEffect(() => { out.textContent = 'n = ' + s.n; });
+  s.n = 1;
+  document.getElementById('stA').textContent = '已运行（可再点）';
+});
+
+// ── B：一次更新 ──
+let mountedB = false;
+document.getElementById('runB').addEventListener('click', async () => {
+  const out = document.getElementById('outB');
+  if (!mountedB) {
+    const host = document.createElement('div');
+    host.innerHTML = '<button id="incB">+1</button> <span id="nB">0</span>';
+    out.textContent = '';
+    out.appendChild(host);
+    const n = ref(0);
+    createApp({
+      setup() {
+        return { n };
+      },
+      template: '<button @click="n++">+1</button> <span>{{ n }}</span>',
+    }).mount(host);
+    mountedB = true;
+    document.getElementById('stB').textContent = '已挂载，点 +1';
+    return;
+  }
+  out.querySelector('button').click();
+  await nextTick();
+  document.getElementById('stB').textContent = 'patch 又进了一次';
+});
+
+// ── C：批处理 ──
+let rendersC = 0, mountedC = false;
+document.getElementById('runC').addEventListener('click', async () => {
+  const out = document.getElementById('outC');
+  if (!mountedC) {
+    const host = document.createElement('div');
+    host.style.cssText = 'padding:8px 0';
+    out.parentElement.appendChild(host);
+    createApp({
+      setup() {
+        const n = ref(0);
+        onUpdated(() => { rendersC++; out.textContent = String(rendersC); });
+        const bump = () => { n.value++; n.value++; n.value++; };
+        return { n, bump };
+      },
+      template: '<button @click="bump">连改三次</button> <span>{{ n }}</span>',
+    }).mount(host);
+    mountedC = true;
+    document.getElementById('stC').textContent = '已挂载，连点按钮';
+    return;
+  }
+  const btn = out.parentElement.querySelector('button');
+  if (!btn) { document.getElementById('stC').textContent = '找不到按钮'; return; }
+  btn.click();
+  await nextTick();
+  document.getElementById('stC').textContent = 'onUpdated = ' + rendersC + '（点几次就 +1）';
+});
+
+console.log('[debug-lab] vue.debug.js 已加载，ready in', Math.round(performance.now() - baseline) + 'ms');
+</script>
+</body>
+</html>
